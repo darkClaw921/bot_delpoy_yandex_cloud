@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import os
+import shutil
 import time
 import zipfile
 from pathlib import Path
@@ -20,9 +21,28 @@ from app.services.github_service import GitHubService
 class YandexCloudService:
     """Сервис для работы с Yandex Cloud Functions API"""
     
+    # Размер памяти функции в мегабайтах (автоматически выравнивается по 128MB)
+    FUNCTION_MEMORY_MB = 128
+    
     def __init__(self) -> None:
         self.base_url = "https://serverless-functions.api.cloud.yandex.net"
         self.iam_url = "https://iam.api.cloud.yandex.net"
+    
+    @staticmethod
+    def _get_memory_bytes(memory_mb: int) -> str:
+        """Преобразует память из мегабайт в байты с выравниванием по 128MB
+        
+        Args:
+            memory_mb: Размер памяти в мегабайтах
+        
+        Returns:
+            Строка с размером памяти в байтах, выровненным по 128MB вверх
+        """
+        # Выравниваем по 128MB вверх (например, 300MB -> 384MB, 128MB -> 128MB)
+        aligned_mb = ((memory_mb + 127) // 128) * 128
+        # Преобразуем в байты
+        memory_bytes = aligned_mb * 1024 * 1024
+        return str(memory_bytes)
     
     async def _get_iam_token(self, authorized_key_path: str) -> str:
         """Получение IAM токена из authorized key файла через JWT"""
@@ -241,15 +261,24 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         
         # Создаем .env файл с данными пользователя для функции
         env_file = create_billing_dir / ".env"
-        env_content = f"""WEBHOOK_PORTAL={config_data.get('webhook_portal', '')}
-PROJECT_ITEM_ID={config_data.get('project_item_id', '')}
+        env_content = f"""WEBHOOK={config_data.get('webhook_portal', '')}
+# поле созданы ли биллинги? (да/нет)
+CHECK_HAVE_UPDATE_UP_TASK={config_data.get('check_have_update_up_task', '')}
+CHECK_HAVE_UPDATE_LOWER_TASK={config_data.get('check_have_update_lower_task', '')}
 BILLING_ITEM_ID={config_data.get('billing_item_id', '')}
-CHECK_NAVE_UPDATE_TASK={config_data.get('check_nave_update_task_lower', '')}
-BILLING_TRYDOSATRATY={config_data.get('billing_trydosatraty_lower', '')}
-BILLING_TRYDOSATRATY_K_OPLATE={config_data.get('billing_trydosatraty_k_oplate_lower', '')}
-BILLING_ID_EVEN={config_data.get('billing_id_even_lower', '')}
-BILLING_DATE_CLOSE={config_data.get('billing_date_close_lower', '')}
-BILLING_TITLE_FIELD_ID={config_data.get('billing_title_field_id', '')}
+PROJECT_ITEM_ID={config_data.get('project_item_id', '')}
+
+
+BILLING_ID_EVENT={config_data.get('billing_id_event', '')}
+#поле Трудозатраты (час)
+
+BILLING_TRYDOSATRATY={config_data.get('billing_trydosatraty', '')}
+# #поле Трудозатраты к оплате (час)
+
+BILLING_TRYDOSATRATY_K_OPLATE={config_data.get('billing_trydosatraty_k_oplate', '')}
+
+BILLING_DATE_CLOSE={config_data.get('billing_date_close', '')}
+BILLING_TITLE={config_data.get('billing_title', '')}
 """
         env_file.write_text(env_content, encoding='utf-8')
         logger.info(f"Создан .env файл в {env_file}")
@@ -275,15 +304,16 @@ BILLING_TITLE_FIELD_ID={config_data.get('billing_title_field_id', '')}
         env['YC_FOLDER_ID'] = config_data.get('folder_id', '')
         
         # Добавляем переменные для Bitrix24 конфигурации
-        env['WEBHOOK_PORTAL'] = config_data.get('webhook_portal', '')
+        env['WEBHOOK'] = config_data.get('webhook_portal', '')
         env['PROJECT_ITEM_ID'] = config_data.get('project_item_id', '')
         env['BILLING_ITEM_ID'] = config_data.get('billing_item_id', '')
-        env['CHECK_NAVE_UPDATE_TASK'] = config_data.get('check_nave_update_task_lower', '')
-        env['BILLING_TRYDOSATRATY'] = config_data.get('billing_trydosatraty_lower', '')
-        env['BILLING_TRYDOSATRATY_K_OPLATE'] = config_data.get('billing_trydosatraty_k_oplate_lower', '')
-        env['BILLING_ID_EVEN'] = config_data.get('billing_id_even_lower', '')
-        env['BILLING_DATE_CLOSE'] = config_data.get('billing_date_close_lower', '')
-        env['BILLING_TITLE_FIELD_ID'] = config_data.get('billing_title_field_id', '')
+        env['CHECK_HAVE_UPDATE_UP_TASK'] = config_data.get('check_have_update_up_task', '')
+        env['CHECK_HAVE_UPDATE_LOWER_TASK'] = config_data.get('check_have_update_lower_task', '')
+        env['BILLING_TRYDOSATRATY'] = config_data.get('billing_trydosatraty', '')
+        env['BILLING_TRYDOSATRATY_K_OPLATE'] = config_data.get('billing_trydosatraty_k_oplate', '')
+        env['BILLING_ID_EVENT'] = config_data.get('billing_id_event', '')
+        env['BILLING_DATE_CLOSE'] = config_data.get('billing_date_close', '')
+        env['BILLING_TITLE'] = config_data.get('billing_title', '')
         
         # Делаем скрипт исполняемым
         import stat
@@ -536,7 +566,10 @@ BILLING_TITLE_FIELD_ID={config_data.get('billing_title_field_id', '')}
         create_function_data = {
             'folderId': folder_id,
             'name': 'demo',
-            'description': 'Демо функция для вывода hello world'
+            'description': 'Демо функция для вывода hello world',
+            'resources': {
+                'memory': self._get_memory_bytes(self.FUNCTION_MEMORY_MB)
+            }
         }
         
         async with aiohttp.ClientSession() as session:
@@ -580,7 +613,7 @@ BILLING_TITLE_FIELD_ID={config_data.get('billing_title_field_id', '')}
                 'runtime': 'python312',
                 'entrypoint': 'index.handler',
                 'resources': {
-                    'memory': '134217728'  # 128 MB в байтах (строка)
+                    'memory': self._get_memory_bytes(self.FUNCTION_MEMORY_MB)
                 },
                 'executionTimeout': '10s',
                 'content': zip_base64
@@ -635,6 +668,227 @@ BILLING_TITLE_FIELD_ID={config_data.get('billing_title_field_id', '')}
         
         # Удаляем временный файл
         zip_path.unlink(missing_ok=True)
+        
+        # Удаляем файл авторизации
+        try:
+            auth_key_path = Path(authorized_key_path)
+            if auth_key_path.exists():
+                auth_key_path.unlink(missing_ok=True)
+                logger.info(f"Удален файл авторизации: {authorized_key_path}")
+        except Exception as e:
+            logger.warning(f"Не удалось удалить файл авторизации: {e}")
+        
+        return {
+            'function_id': function_id,
+            'function_url': function_url,
+            'status': 'ACTIVE'
+        }
+    
+    async def create_function_from_repo(
+        self,
+        folder_id: str,
+        authorized_key_path: str,
+        config_data: dict[str, Any],
+        repo_url: str = "https://github.com/darkClaw921/create_billing_for_bitrix24"
+    ) -> dict[str, Any]:
+        """Создание функции из репозитория через API"""
+        # Получаем IAM токен
+        iam_token = await self._get_iam_token(authorized_key_path)
+        
+        # Клонируем репозиторий
+        repo_path = Path(f"temp/repo_{folder_id}")
+        github_service = GitHubService()
+        await github_service.clone_repository(repo_url, repo_path)
+        
+        # Находим папку create_billing
+        create_billing_dir = repo_path / "create_billing"
+        if not create_billing_dir.exists():
+            raise ValueError(f"Папка create_billing не найдена в репозитории {repo_url}")
+        
+        # Обновляем .env файл с данными пользователя
+        env_file = create_billing_dir / ".env"
+        env_content = f"""WEBHOOK={config_data.get('webhook_portal', '')}
+# поле созданы ли биллинги? (да/нет)
+CHECK_HAVE_UPDATE_UP_TASK={config_data.get('check_have_update_up_task', '')}
+CHECK_HAVE_UPDATE_LOWER_TASK={config_data.get('check_have_update_lower_task', '')}
+BILLING_ITEM_ID={config_data.get('billing_item_id', '')}
+PROJECT_ITEM_ID={config_data.get('project_item_id', '')}
+
+
+BILLING_ID_EVENT={config_data.get('billing_id_event', '')}
+#поле Трудозатраты (час)
+
+BILLING_TRYDOSATRATY={config_data.get('billing_trydosatraty', '')}
+# #поле Трудозатраты к оплате (час)
+
+BILLING_TRYDOSATRATY_K_OPLATE={config_data.get('billing_trydosatraty_k_oplate', '')}
+
+BILLING_DATE_CLOSE={config_data.get('billing_date_close', '')}
+BILLING_TITLE={config_data.get('billing_title', '')}
+"""
+        env_file.write_text(env_content, encoding='utf-8')
+        logger.info(f"Обновлен .env файл в {env_file}")
+        
+        # Создаем zip архив из папки create_billing
+        temp_dir = Path("temp")
+        temp_dir.mkdir(exist_ok=True)
+        zip_path = temp_dir / f"function_{folder_id}.zip"
+        
+        with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zipf:
+            # Добавляем все файлы из create_billing, исключая служебные
+            for file_path in create_billing_dir.rglob('*'):
+                if file_path.is_file():
+                    # Пропускаем служебные файлы
+                    if any(skip in file_path.parts for skip in ['.git', '__pycache__', '.pytest_cache', '.pyc']):
+                        continue
+                    # Относительный путь от create_billing_dir
+                    arcname = file_path.relative_to(create_billing_dir)
+                    zipf.write(file_path, arcname)
+        
+        # Читаем zip файл в байты
+        with open(zip_path, 'rb') as f:
+            zip_content = f.read()
+        
+        # Создаем функцию через API
+        headers = {
+            'Authorization': f'Bearer {iam_token}',
+            'Content-Type': 'application/json'
+        }
+        
+        create_function_data = {
+            'folderId': folder_id,
+            'name': 'create-billing',
+            'description': 'Функция для создания биллинга в Bitrix24',
+            'resources': {
+                'memory': self._get_memory_bytes(350) # 350 MB
+            }
+        }
+        
+        async with aiohttp.ClientSession() as session:
+            # Создаем функцию
+            async with session.post(
+                f'{self.base_url}/functions/v1/functions',
+                headers=headers,
+                json=create_function_data
+            ) as resp:
+                if resp.status not in [200, 201]:
+                    error_text = await resp.text()
+                    logger.error(f"Ошибка создания функции: {resp.status} - {error_text}")
+                    raise RuntimeError(f"Не удалось создать функцию: {resp.status} - {error_text}")
+                
+                function_response = await resp.json()
+                
+                # Проверяем, это операция или прямой ответ
+                if 'done' in function_response:
+                    # Это асинхронная операция
+                    function_id = function_response.get('response', {}).get('id')
+                    if not function_id:
+                        # Пытаемся получить из metadata
+                        function_id = function_response.get('metadata', {}).get('functionId')
+                    logger.info(f"Функция создается с ID: {function_id}")
+                    # Ждем завершения операции
+                    await asyncio.sleep(2)
+                else:
+                    # Прямой ответ
+                    function_id = function_response.get('id')
+                    logger.info(f"Функция создана с ID: {function_id}")
+                
+                if not function_id:
+                    raise RuntimeError("Не удалось получить ID созданной функции")
+            
+            # Создаем версию функции с кодом
+            # Кодируем zip файл в Base64
+            zip_base64 = base64.b64encode(zip_content).decode('utf-8')
+            
+            # Определяем entrypoint - ищем handler.py или main.py
+            entrypoint = 'handler.main'
+            if (create_billing_dir / 'handler.py').exists():
+                entrypoint = 'handler.main'
+            elif (create_billing_dir / 'main.py').exists():
+                entrypoint = 'main.handler'
+            else:
+                # Ищем любой .py файл с функцией handler или main
+                py_files = list(create_billing_dir.glob('*.py'))
+                if py_files:
+                    entrypoint = f"{py_files[0].stem}.handler"
+            
+            create_version_data = {
+                'functionId': function_id,
+                'runtime': 'python312',
+                'entrypoint': entrypoint,
+                'resources': {
+                    'memory': self._get_memory_bytes(350) # 350 MB
+                },
+                'executionTimeout': '10s',
+                'content': zip_base64
+            }
+            
+            async with session.post(
+                f'{self.base_url}/functions/v1/versions',
+                headers=headers,
+                json=create_version_data
+            ) as resp:
+                if resp.status not in [200, 201]:
+                    error_text = await resp.text()
+                    logger.error(f"Ошибка создания версии функции: {resp.status} - {error_text}")
+                    raise RuntimeError(f"Не удалось создать версию функции: {resp.status} - {error_text}")
+                
+                version_response = await resp.json()
+                # Проверяем, это операция или прямой ответ
+                if 'done' in version_response:
+                    # Это асинхронная операция
+                    version_id = version_response.get('metadata', {}).get('functionVersionId')
+                    logger.info(f"Версия функции создается с ID: {version_id}")
+                else:
+                    version_id = version_response.get('id')
+                    logger.info(f"Версия функции создана с ID: {version_id}")
+            
+            # Делаем функцию публичной
+            set_access_bindings_data = {
+                'accessBindings': [
+                    {
+                        'roleId': 'serverless.functions.invoker',
+                        'subject': {
+                            'type': 'system',
+                            'id': 'allUsers'
+                        }
+                    }
+                ]
+            }
+            
+            async with session.post(
+                f'{self.base_url}/functions/v1/functions/{function_id}:setAccessBindings',
+                headers=headers,
+                json=set_access_bindings_data
+            ) as resp:
+                if resp.status not in [200, 201]:
+                    error_text = await resp.text()
+                    logger.warning(f"Ошибка установки публичного доступа: {resp.status} - {error_text}")
+                else:
+                    logger.info("Функция успешно сделана публичной")
+        
+        # Формируем ссылку на функцию
+        function_url = f"https://functions.yandexcloud.net/{function_id}"
+        
+        # Удаляем временные файлы
+        zip_path.unlink(missing_ok=True)
+        
+        # Удаляем репозиторий
+        try:
+            if repo_path.exists():
+                shutil.rmtree(repo_path)
+                logger.info(f"Удален репозиторий: {repo_path}")
+        except Exception as e:
+            logger.warning(f"Не удалось удалить репозиторий: {e}")
+        
+        # Удаляем файл авторизации
+        try:
+            auth_key_path = Path(authorized_key_path)
+            if auth_key_path.exists():
+                auth_key_path.unlink(missing_ok=True)
+                logger.info(f"Удален файл авторизации: {authorized_key_path}")
+        except Exception as e:
+            logger.warning(f"Не удалось удалить файл авторизации: {e}")
         
         return {
             'function_id': function_id,
