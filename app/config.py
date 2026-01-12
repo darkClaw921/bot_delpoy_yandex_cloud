@@ -16,6 +16,7 @@ class Settings:
     bot_token: str
     admins: list[int]
     cloud_id: str
+    create_billing_repo_url: str
 
 @lru_cache
 def get_settings() -> Settings:
@@ -27,9 +28,12 @@ def get_settings() -> Settings:
     admins = [int(admin_id.strip()) for admin_id in admins_str.split(",") if admin_id.strip()] if admins_str else []
     
     cloud_id = os.getenv("CLOUD_ID", "")
+    
+    create_billing_repo_url = os.getenv("CREATE_BILLING_REPO_URL", "https://github.com/darkClaw921/create_billing_for_bitrix24")
    
     return Settings(
         bot_token=bot_token,
         admins=admins,
-        cloud_id=cloud_id
+        cloud_id=cloud_id,
+        create_billing_repo_url=create_billing_repo_url
     )

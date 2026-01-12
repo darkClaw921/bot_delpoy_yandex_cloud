@@ -506,7 +506,7 @@ BILLING_TITLE={config_data.get('billing_title', '')}
     async def deploy_function_from_repo(
         self,
         config_data: dict[str, Any],
-        repo_url: str = "https://github.com/darkClaw921/create_billing_for_bitrix24"
+        repo_url: str | None = None
     ) -> dict[str, Any]:
         """Развертывание функции из GitHub репозитория"""
         folder_id = config_data.get('folder_id')
@@ -514,6 +514,12 @@ BILLING_TITLE={config_data.get('billing_title', '')}
         
         if not folder_id or not authorized_key_path:
             raise ValueError("Отсутствуют необходимые данные для развертывания")
+        
+        # Получаем URL репозитория из переменной окружения, если не передан явно
+        if repo_url is None:
+            from app.config import get_settings
+            settings = get_settings()
+            repo_url = settings.create_billing_repo_url
         
         # Клонируем репозиторий
         repo_path = Path(f"temp/repo_{folder_id}")
@@ -689,11 +695,17 @@ BILLING_TITLE={config_data.get('billing_title', '')}
         folder_id: str,
         authorized_key_path: str,
         config_data: dict[str, Any],
-        repo_url: str = "https://github.com/darkClaw921/create_billing_for_bitrix24"
+        repo_url: str | None = None
     ) -> dict[str, Any]:
         """Создание функции из репозитория через API"""
         # Получаем IAM токен
         iam_token = await self._get_iam_token(authorized_key_path)
+        
+        # Получаем URL репозитория из переменной окружения, если не передан явно
+        if repo_url is None:
+            from app.config import get_settings
+            settings = get_settings()
+            repo_url = settings.create_billing_repo_url
         
         # Клонируем репозиторий
         repo_path = Path(f"temp/repo_{folder_id}")
